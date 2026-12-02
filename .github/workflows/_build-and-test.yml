@@ -7,41 +7,52 @@ on:
         description: Python version for the test run
         type: string
         default: "3.12"
+
       working-directory:
         description: Directory with app.py, Dockerfile and requirements
         type: string
         default: lab-03
+
       image-name:
         description: Local image name (no registry, no tag)
         type: string
         required: true
+
       run-tests:
         description: Run the unit tests before building
         type: boolean
         default: true
+
     outputs:
       image-tag:
         description: Tag of the image that was built
         value: ${{ jobs.build-and-test.outputs.image-tag }}
+
+      image-digest:
+        description: Digest of the published image
+        value: ${{ jobs.build-and-test.outputs.image-digest }}
+
       tests-run:
         description: Whether the tests ran (true/false)
         value: ${{ jobs.build-and-test.outputs.tests-run }}
 
 permissions:
   contents: read
+  packages: write
 
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
+
     outputs:
       image-tag: ${{ steps.tag.outputs.image-tag }}
+      image-digest: ${{ steps.build.outputs.digest }}
       tests-run: ${{ steps.flags.outputs.tests-run }}
+
     steps:
       - uses: actions/checkout@v4
 
-      # dependency cache: pip's download/wheel cache, keyed on the requirements files.
-      # exact key hit  -> restored as is
-      # no exact hit   -> restore-keys falls back to the newest cache with the same prefix
+      # Dependency cache
       - name: Restore pip cache
         uses: actions/cache@v4
         with:
@@ -50,13 +61,14 @@ jobs:
           restore-keys: |
             pip-${{ runner.os }}-py${{ inputs.python-version }}-
 
-      # composite action, called from inside the reusable workflow
+      # Composite action
       - name: Set up Python and install dependencies
         uses: ./.github/actions/setup-python-deps
         with:
           python-version: ${{ inputs.python-version }}
           working-directory: ${{ inputs.working-directory }}
 
+      # Unit tests
       - name: Unit tests
         if: ${{ inputs.run-tests }}
         working-directory: ${{ inputs.working-directory }}
@@ -68,28 +80,47 @@ jobs:
           RUN_TESTS: ${{ inputs.run-tests }}
         run: echo "tests-run=$RUN_TESTS" >> "$GITHUB_OUTPUT"
 
+      # Image tag
       - name: Compute image tag
         id: tag
         env:
           IMAGE_NAME: ${{ inputs.image-name }}
         run: echo "image-tag=${IMAGE_NAME}:${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
-      # the default docker driver cannot export a layer cache; buildx's container driver can
+      # Authenticate with GitHub Container Registry
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Docker Buildx
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
 
-      # layer cache: every layer of the build is stored (mode=max), not only the last stage
-      - name: Build image
+      # Build and publish image
+      - name: Build and publish image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: ${{ inputs.working-directory }}
-          push: false
-          load: true
-          tags: ${{ steps.tag.outputs.image-tag }}
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
           cache-from: type=gha,scope=${{ inputs.image-name }}
           cache-to: type=gha,mode=max,scope=${{ inputs.image-name }}
 
-      - name: Check the image starts its interpreter and imports the app
+      # Verify published image
+      - name: Verify published image
         env:
-          IMAGE_TAG: ${{ steps.tag.outputs.image-tag }}
-        run: docker run --rm "$IMAGE_TAG" python -c "import app; print('import ok')"
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          test -n "$IMAGE_DIGEST" || {
+            echo "Image digest is empty"
+            exit 1
+          }
+
+          docker pull "ghcr.io/${GITHUB_REPOSITORY}@${IMAGE_DIGEST}"
+          docker run --rm \
+            "ghcr.io/${GITHUB_REPOSITORY}@${IMAGE_DIGEST}" \
+            python -c "import app; print('import ok')"
