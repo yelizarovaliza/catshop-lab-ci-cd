@@ -16,7 +16,7 @@ RUN useradd --create-home appuser \
     && chown appuser /data
 
 # 3. the source last: it changes on almost every commit, and only this layer pays for it
-COPY --chown=appuser app.py .
+COPY . .
 USER appuser
 
 EXPOSE 8080
