@@ -1,0 +1,75 @@
+name: Build and test (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: Python version for the test run
+        type: string
+        default: "3.12"
+      working-directory:
+        description: Directory with app.py, Dockerfile and requirements
+        type: string
+        default: lab-03
+      image-name:
+        description: Local image name (no registry, no tag)
+        type: string
+        required: true
+      run-tests:
+        description: Run the unit tests before building
+        type: boolean
+        default: true
+    outputs:
+      image-tag:
+        description: Tag of the image that was built
+        value: ${{ jobs.build-and-test.outputs.image-tag }}
+      tests-run:
+        description: Whether the tests ran (true/false)
+        value: ${{ jobs.build-and-test.outputs.tests-run }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    outputs:
+      image-tag: ${{ steps.tag.outputs.image-tag }}
+      tests-run: ${{ steps.flags.outputs.tests-run }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # composite action, called from inside the reusable workflow
+      - name: Set up Python and install dependencies
+        uses: ./.github/actions/setup-python-deps
+        with:
+          python-version: ${{ inputs.python-version }}
+          working-directory: ${{ inputs.working-directory }}
+
+      - name: Unit tests
+        if: ${{ inputs.run-tests }}
+        working-directory: ${{ inputs.working-directory }}
+        run: python -m pytest tests -q
+
+      - name: Record whether tests ran
+        id: flags
+        env:
+          RUN_TESTS: ${{ inputs.run-tests }}
+        run: echo "tests-run=$RUN_TESTS" >> "$GITHUB_OUTPUT"
+
+      - name: Compute image tag
+        id: tag
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+        run: echo "image-tag=${IMAGE_NAME}:${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Build image
+        env:
+          IMAGE_TAG: ${{ steps.tag.outputs.image-tag }}
+          CONTEXT: ${{ inputs.working-directory }}
+        run: docker build --tag "$IMAGE_TAG" "$CONTEXT"
+
+      - name: Check the image starts its interpreter and imports the app
+        env:
+          IMAGE_TAG: ${{ steps.tag.outputs.image-tag }}
+        run: docker run --rm "$IMAGE_TAG" python -c "import app; print('import ok')"

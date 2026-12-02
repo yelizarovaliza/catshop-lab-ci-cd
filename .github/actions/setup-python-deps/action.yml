@@ -1,0 +1,33 @@
+name: Set up Python and install dependencies
+description: Installs Python with pip caching, then installs the dev requirements of a directory.
+
+inputs:
+  python-version:
+    description: Python version to install
+    required: false
+    default: "3.12"
+  working-directory:
+    description: Directory containing requirements-dev.txt
+    required: true
+
+outputs:
+  python-version:
+    description: The Python version that was actually installed
+    value: ${{ steps.py.outputs.python-version }}
+
+runs:
+  using: composite
+  steps:
+    - id: py
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: pip
+        cache-dependency-path: ${{ inputs.working-directory }}/requirements*.txt
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install -r requirements-dev.txt
