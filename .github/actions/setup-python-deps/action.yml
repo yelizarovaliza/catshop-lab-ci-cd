@@ -1,5 +1,5 @@
 name: Set up Python and install dependencies
-description: Installs Python with pip caching, then installs the dev requirements of a directory.
+description: Installs Python, then installs the dev requirements of a directory. Caching is the caller's job.
 
 inputs:
   python-version:
@@ -22,8 +22,6 @@ runs:
       uses: actions/setup-python@v5
       with:
         python-version: ${{ inputs.python-version }}
-        cache: pip
-        cache-dependency-path: ${{ inputs.working-directory }}/requirements*.txt
 
     - name: Install dependencies
       shell: bash
