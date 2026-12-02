@@ -22,3 +22,18 @@ The reusable workflow uses Docker Buildx with GitHub Actions cache.
 Cold CI run: [first run](https://github.com/yelizarovaliza/catshop-lab-ci-cd/actions/runs/46912599843) - 1m run
 
 Warm CI run: [run with commit empty](https://github.com/yelizarovaliza/catshop-lab-ci-cd/actions/runs/46913106356) - 39s run
+
+## Measured Cache Savings
+
+The cold CI run completed in 60 seconds, while the warm CI run completed in 39 seconds.
+
+The cache saved **21 seconds per run**, reducing the execution time by **35%** compared with the cold run.
+
+Calculation:
+
+- Cold run: 60 seconds
+- Warm run: 39 seconds
+- Time saved: 60 − 39 = 21 seconds
+- Reduction: (21 / 60) × 100 = 35%
+
+This demonstrates that dependency and Docker layer caching improve CI execution time.
