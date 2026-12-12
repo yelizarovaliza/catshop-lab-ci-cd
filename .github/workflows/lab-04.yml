@@ -16,26 +16,22 @@ on:
     paths: ["lab-04/**", ".github/workflows/lab-04.yml"]
   pull_request:
     paths: ["lab-04/**", ".github/workflows/lab-04.yml"]
-  workflow_dispatch:        # your space is wiped after 48 idle hours — this rebuilds it
+  workflow_dispatch: # your space is wiped after 48 idle hours — this rebuilds it
 
 permissions:
   contents: read
-  id-token: write           # without this there is no token and no certificate
+  id-token: write # without this there is no token and no certificate
 
 jobs:
   deploy:
     uses: kse-ci-cd-basics-course/catshop-grader/.github/workflows/lab-04-deploy.yml@v1
-    with:
-      hcp_org: ${{ vars.TF_CLOUD_ORGANIZATION }}
-    secrets:
-      TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
 
   config:
     name: "section · config"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }   # the committed-state check reads real history
+        with: { fetch-depth: 0 } # the committed-state check reads real history
       - uses: kse-ci-cd-basics-course/catshop-grader/lab-04@v1
         with:
           section: config

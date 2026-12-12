@@ -20,7 +20,7 @@ provider "docker" {
 }
 
 locals {
-  web_count = 2
+  web_count = 3
 }
 
 resource "random_password" "database" {
