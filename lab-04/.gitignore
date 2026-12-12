@@ -4,5 +4,7 @@
 .terraform/
 *.tfstate
 *.tfstate.*
+*.tfstate.backup
+*.tfplan
 .terraform.lock.hcl.bak
 crash.log
