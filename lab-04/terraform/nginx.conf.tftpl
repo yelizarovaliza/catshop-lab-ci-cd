@@ -1,0 +1,30 @@
+
+events {}
+
+http {
+  upstream web_backend {
+%{ for i in range(web_count) ~}
+    server web-${i}:80;
+%{ endfor ~}
+  }
+
+  server {
+    listen 80;
+
+    location = /health {
+      default_type text/plain;
+      return 200 "ok\n";
+    }
+
+    location = /whoami {
+      proxy_pass http://web_backend;
+      proxy_connect_timeout 1s;
+      proxy_next_upstream error timeout http_502 http_503 http_504;
+    }
+
+    location / {
+      default_type text/plain;
+      return 200 "catshop proxy\n";
+    }
+  }
+}
