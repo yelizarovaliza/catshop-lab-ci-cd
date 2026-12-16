@@ -1,0 +1,114 @@
+name: Lab 05 - Production rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      rollback_digest:
+        description: "SHA256 digest of the previously deployed image"
+        required: true
+        type: string
+      rollback_git_sha:
+        description: "Full Git commit SHA used to build that image"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Use the same lock as the regular deployment workflow
+concurrency:
+  group: lab-05-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  rollback-prod:
+    name: Roll back production
+    runs-on: ubuntu-24.04
+
+    if: github.ref == 'refs/heads/main'
+
+    environment:
+      name: prod
+      url: https://grizik.tech/${{ github.repository_owner }}/prod/
+
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+
+    defaults:
+      run:
+        working-directory: lab-05/envs/prod
+
+    env:
+      TF_VAR_image: ghcr.io/${{ github.repository }}@${{ inputs.rollback_digest }}
+      TF_VAR_image_digest: ${{ inputs.rollback_digest }}
+      TF_VAR_git_sha: ${{ inputs.rollback_git_sha }}
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_app_secret: ${{ secrets.APP_SECRET }}
+      TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
+      TF_VAR_ghcr_username: ${{ github.actor }}
+      TF_VAR_ghcr_token: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate rollback inputs
+        shell: bash
+        env:
+          ROLLBACK_DIGEST: ${{ inputs.rollback_digest }}
+          ROLLBACK_GIT_SHA: ${{ inputs.rollback_git_sha }}
+        run: |
+          if [[ ! "$ROLLBACK_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::rollback_digest must have the format sha256:<64 lowercase hex characters>."
+            exit 1
+          fi
+
+          if [[ ! "$ROLLBACK_GIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::rollback_git_sha must be a full 40-character Git commit SHA."
+            exit 1
+          fi
+
+          echo "Rollback image digest format is valid."
+          echo "Rollback source commit: $ROLLBACK_GIT_SHA"
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Get deployment certificate
+        id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - name: Get Terraform state credentials
+        id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-prod
+
+      - name: Terraform init
+        run: |
+          terraform init -no-color -reconfigure \
+            -backend-config="address=${{ steps.state.outputs.address }}" \
+            -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="lock_method=POST" \
+            -backend-config="unlock_method=DELETE"
+
+      - name: Terraform plan
+        run: terraform plan -no-color -input=false -out=tfplan
+
+      - name: Terraform apply
+        run: terraform apply -no-color -input=false -auto-approve tfplan
+
+      - name: Check production readiness
+        env:
+          PUBLIC_URL: ${{ steps.cert.outputs.url }}
+        run: |
+          curl --fail --retry 20 --retry-delay 3 \
+            "${PUBLIC_URL}/prod/ready"
