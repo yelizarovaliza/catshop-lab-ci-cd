@@ -25,6 +25,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: lab-05-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Build and push image
