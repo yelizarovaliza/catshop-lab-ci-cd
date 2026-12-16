@@ -1,0 +1,322 @@
+name: Lab 05 - Build and promote
+
+on:
+  push:
+    branches:
+      - main
+      - lab-05
+    paths:
+      - "lab-05/**"
+      - ".github/workflows/lab-05.yml"
+
+  pull_request:
+    paths:
+      - "lab-05/**"
+      - ".github/workflows/lab-05.yml"
+
+  workflow_dispatch:
+    inputs:
+      clear_space:
+        description: "Remove existing containers before the first edge deployment"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and push image
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+      packages: write
+
+    outputs:
+      image_name: ${{ steps.image.outputs.name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set image name
+        id: image
+        shell: bash
+        run: |
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./lab-05/app
+          file: ./lab-05/app/Dockerfile
+          push: true
+          tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+
+  resolve:
+    name: Resolve image digest
+    runs-on: ubuntu-24.04
+    needs: build
+
+    permissions:
+      contents: read
+      packages: read
+
+    outputs:
+      image: ${{ steps.digest.outputs.image }}
+      digest: ${{ steps.digest.outputs.digest }}
+
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install crane
+        uses: imjasonh/setup-crane@v0.4
+
+      - name: Resolve digest
+        id: digest
+        shell: bash
+        env:
+          IMAGE_NAME: ${{ needs.build.outputs.image_name }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          DIGEST="$(crane digest "${IMAGE_NAME}:${IMAGE_TAG}")"
+
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE_NAME}@${DIGEST}" >> "$GITHUB_OUTPUT"
+
+          echo "Resolved image: ${IMAGE_NAME}@${DIGEST}"
+
+  edge:
+    name: Deploy edge
+    runs-on: ubuntu-24.04
+    needs: resolve
+
+    permissions:
+      contents: read
+      id-token: write
+
+    defaults:
+      run:
+        working-directory: lab-05/edge
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Get deployment certificate
+        id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - name: Clear existing containers
+        if: github.event_name == 'workflow_dispatch' && inputs.clear_space
+        shell: bash
+        run: |
+          CONTAINERS="$(docker ps -aq)"
+          if [ -n "$CONTAINERS" ]; then
+            docker rm -f $CONTAINERS
+          fi
+
+      - name: Get Terraform state credentials
+        id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-edge
+
+      - name: Terraform init
+        run: |
+          terraform init -no-color -reconfigure \
+            -backend-config="address=${{ steps.state.outputs.address }}" \
+            -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
+
+      - name: Terraform plan
+        run: terraform plan -no-color -input=false -out=tfplan
+
+      - name: Terraform apply
+        if: github.event_name != 'pull_request'
+        run: terraform apply -no-color -input=false -auto-approve tfplan
+
+      - name: Check edge health
+        if: github.event_name != 'pull_request'
+        env:
+          PUBLIC_URL: ${{ steps.cert.outputs.url }}
+        run: |
+          curl --fail --retry 15 --retry-delay 3 \
+            "${PUBLIC_URL}/health"
+
+  integration:
+    name: Deploy integration
+    runs-on: ubuntu-24.04
+    needs:
+      - resolve
+      - edge
+
+    environment:
+      name: integration
+      url: https://grizik.tech/${{ github.repository_owner }}/integration/
+
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+
+    defaults:
+      run:
+        working-directory: lab-05/envs/integration
+
+    env:
+      TF_VAR_image: ${{ needs.resolve.outputs.image }}
+      TF_VAR_image_digest: ${{ needs.resolve.outputs.digest }}
+      TF_VAR_git_sha: ${{ github.sha }}
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_app_secret: ${{ secrets.APP_SECRET }}
+      TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
+      TF_VAR_ghcr_username: ${{ github.actor }}
+      TF_VAR_ghcr_token: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Get deployment certificate
+        id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - name: Get Terraform state credentials
+        id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-integration
+
+      - name: Terraform init
+        run: |
+          terraform init -no-color -reconfigure \
+            -backend-config="address=${{ steps.state.outputs.address }}" \
+            -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
+
+      - name: Terraform plan
+        run: terraform plan -no-color -input=false -out=tfplan
+
+      - name: Terraform apply
+        if: github.event_name != 'pull_request'
+        run: terraform apply -no-color -input=false -auto-approve tfplan
+
+      - name: Check integration readiness
+        if: github.event_name != 'pull_request'
+        env:
+          PUBLIC_URL: ${{ steps.cert.outputs.url }}
+        run: |
+          curl --fail --retry 20 --retry-delay 3 \
+            "${PUBLIC_URL}/integration/ready"
+
+  prod:
+    name: Deploy production
+    runs-on: ubuntu-24.04
+
+    needs:
+      - resolve
+      - edge
+      - integration
+
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+
+    environment:
+      name: prod
+      url: https://grizik.tech/${{ github.repository_owner }}/prod/
+
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+
+    defaults:
+      run:
+        working-directory: lab-05/envs/prod
+
+    env:
+      TF_VAR_image: ${{ needs.resolve.outputs.image }}
+      TF_VAR_image_digest: ${{ needs.resolve.outputs.digest }}
+      TF_VAR_git_sha: ${{ github.sha }}
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_app_secret: ${{ secrets.APP_SECRET }}
+      TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
+      TF_VAR_ghcr_username: ${{ github.actor }}
+      TF_VAR_ghcr_token: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Get deployment certificate
+        id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - name: Get Terraform state credentials
+        id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-prod
+
+      - name: Terraform init
+        run: |
+          terraform init -no-color -reconfigure \
+            -backend-config="address=${{ steps.state.outputs.address }}" \
+            -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
+
+      - name: Terraform plan
+        run: terraform plan -no-color -input=false -out=tfplan
+
+      - name: Terraform apply
+        run: terraform apply -no-color -input=false -auto-approve tfplan
+
+      - name: Check production readiness
+        env:
+          PUBLIC_URL: ${{ steps.cert.outputs.url }}
+        run: |
+          curl --fail --retry 20 --retry-delay 3 \
+            "${PUBLIC_URL}/prod/ready"
