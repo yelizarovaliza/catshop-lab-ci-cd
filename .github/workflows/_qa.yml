@@ -41,8 +41,11 @@ jobs:
         working-directory: .
         run: docker compose -f lab-03/qa/compose.qa.yaml up -d --wait
 
-      - name: Install QA dependencies
-        run: python -m pip install pytest requests
+      - name: Set up Python and install dependencies
+        uses: ./.github/actions/setup-python-deps
+        with:
+          python-version: "3.12"
+          working-directory: lab-03
 
       - name: Run QA suite
         env:
