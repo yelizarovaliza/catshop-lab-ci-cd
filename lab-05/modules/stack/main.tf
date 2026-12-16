@@ -1,6 +1,6 @@
 
 locals {
-  network_name = "catshop-${var.environment}-network"
+  network_name  = "catshop-${var.environment}-network"
   database_name = "catshop"
 }
 
@@ -72,10 +72,10 @@ resource "docker_container" "proxy" {
 
   upload {
     content = templatefile("${path.module}/nginx.conf.tftpl", {
-    environment  = var.environment
-    app_replicas = var.app_replicas
+      environment  = var.environment
+      app_replicas = var.app_replicas
     })
-    file    = "/etc/nginx/conf.d/default.conf"
+    file = "/etc/nginx/conf.d/default.conf"
   }
 
   networks_advanced {

@@ -14,12 +14,12 @@ resource "docker_container" "edge" {
   ports {
     internal = 80
     external = var.port
-    ip        = var.bind_ip
+    ip       = var.bind_ip
   }
 
   upload {
-  content = file("${path.module}/nginx.tftpl")
-  file    = "/etc/nginx/conf.d/default.conf"
+    content = file("${path.module}/nginx.tftpl")
+    file    = "/etc/nginx/conf.d/default.conf"
   }
 
   networks_advanced {

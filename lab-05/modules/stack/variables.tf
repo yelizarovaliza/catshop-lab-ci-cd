@@ -7,6 +7,11 @@ variable "environment" {
 variable "image" {
   description = "Immutable application image reference by digest"
   type        = string
+
+  validation {
+    condition     = can(regex("@sha256:[0-9a-f]{64}$", var.image))
+    error_message = "The application image must be pinned by a sha256 digest."
+  }
 }
 
 variable "git_sha" {
