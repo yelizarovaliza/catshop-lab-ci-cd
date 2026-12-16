@@ -1,3 +1,4 @@
+
 variable "docker_host" {
   description = "Docker engine endpoint"
   type        = string
@@ -33,6 +34,17 @@ variable "app_secret" {
 variable "cat_greeting" {
   description = "Integration-specific cat greeting"
   type        = string
+}
+
+variable "ghcr_username" {
+  description = "GitHub username for GHCR authentication"
+  type        = string
+}
+
+variable "ghcr_token" {
+  description = "GitHub token for pulling images from GHCR"
+  type        = string
+  sensitive   = true
 }
 
 variable "edge_network_name" {
