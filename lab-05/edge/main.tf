@@ -18,8 +18,8 @@ resource "docker_container" "edge" {
   }
 
   upload {
-    content = file("${path.module}/nginx.conf")
-    file    = "/etc/nginx/conf.d/default.conf"
+  content = file("${path.module}/nginx.tftpl")
+  file    = "/etc/nginx/conf.d/default.conf"
   }
 
   networks_advanced {

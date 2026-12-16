@@ -71,7 +71,10 @@ resource "docker_container" "proxy" {
   image = docker_image.nginx.image_id
 
   upload {
-    content = templatefile("${path.module}/nginx.conf.tftpl", {})
+    content = templatefile("${path.module}/nginx.conf.tftpl", {
+    environment  = var.environment
+    app_replicas = var.app_replicas
+    })
     file    = "/etc/nginx/conf.d/default.conf"
   }
 
