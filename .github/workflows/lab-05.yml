@@ -306,7 +306,9 @@ jobs:
           terraform init -no-color -reconfigure \
             -backend-config="address=${{ steps.state.outputs.address }}" \
             -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
-            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="lock_method=POST" \
+            -backend-config="unlock_method=DELETE"
 
       - name: Terraform plan
         run: terraform plan -no-color -input=false -out=tfplan
