@@ -19,10 +19,6 @@ provider "docker" {
   host = var.docker_host
 }
 
-locals {
-  web_count = 3
-}
-
 resource "random_password" "database" {
   length  = 24
   special = false
@@ -69,16 +65,17 @@ resource "docker_container" "database" {
 }
 
 resource "docker_container" "web" {
-  count = local.web_count
+  count = var.web_count
 
   name  = "web-${count.index}"
   image = docker_image.nginx.image_id
 
-  command = [
-    "sh",
-    "-c",
-    "printf 'server {\\n  listen 80;\\n  location = /whoami { return 200 \"$hostname\\\\n\"; }\\n}\\n' > /etc/nginx/conf.d/default.conf && nginx -g 'daemon off;'"
-  ]
+  command = ["nginx", "-g", "daemon off;"]
+
+  upload {
+    content = templatefile("${path.module}/web.conf.tftpl", {})
+    file    = "/etc/nginx/conf.d/default.conf"
+  }
 
   networks_advanced {
     name = docker_network.app.name
@@ -103,14 +100,10 @@ resource "docker_container" "proxy" {
 
   upload {
     content = templatefile("${path.module}/nginx.conf.tftpl", {
-      web_count = local.web_count
+      web_names = docker_container.web[*].name
     })
     file = "/etc/nginx/nginx.conf"
   }
-
-  depends_on = [
-    docker_container.web
-  ]
 
   restart = "unless-stopped"
 }
