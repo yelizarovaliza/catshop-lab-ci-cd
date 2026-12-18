@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - lab-05
       - lab-06
     paths:
       - "lab-05/**"
@@ -170,6 +169,25 @@ jobs:
         if: github.event_name != 'pull_request'
         run: terraform apply -no-color -input=false -auto-approve tfplan
 
+      - name: Verify Terraform state is converged
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set +e
+          terraform plan -detailed-exitcode -no-color -input=false
+          result=$?
+          set -e
+
+          if [ "$result" -eq 0 ]; then
+            echo "Terraform state is converged: no changes."
+          elif [ "$result" -eq 2 ]; then
+            echo "ERROR: Terraform detected changes after apply."
+            exit 1
+          else
+            echo "ERROR: Terraform plan failed with exit code $result."
+            exit "$result"
+          fi
+
       - name: Check edge health
         if: github.event_name != 'pull_request'
         env:
@@ -246,6 +264,25 @@ jobs:
         if: github.event_name != 'pull_request'
         run: terraform apply -no-color -input=false -auto-approve tfplan
 
+      - name: Verify Terraform state is converged
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set +e
+          terraform plan -detailed-exitcode -no-color -input=false
+          result=$?
+          set -e
+
+          if [ "$result" -eq 0 ]; then
+            echo "Terraform state is converged: no changes."
+          elif [ "$result" -eq 2 ]; then
+            echo "ERROR: Terraform detected changes after apply."
+            exit 1
+          else
+            echo "ERROR: Terraform plan failed with exit code $result."
+            exit "$result"
+          fi
+
       - name: Check integration readiness
         if: github.event_name != 'pull_request'
         env:
@@ -254,13 +291,130 @@ jobs:
           curl --fail --retry 20 --retry-delay 3 \
             "${PUBLIC_URL}/integration/ready"
 
+  qa:
+    name: Integration QA
+    runs-on: ubuntu-24.04
+    needs:
+      - resolve
+      - integration
+
+    if: github.event_name != 'pull_request'
+
+    permissions:
+      contents: read
+
+    env:
+      BASE_URL: https://grizik.tech/${{ github.repository_owner }}/integration
+      EXPECTED_DIGEST: ${{ needs.resolve.outputs.digest }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run integration smoke tests
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import time
+          import urllib.error
+          import urllib.request
+
+          base = os.environ["BASE_URL"].rstrip("/")
+          expected_digest = os.environ["EXPECTED_DIGEST"]
+
+          def get(path):
+              request = urllib.request.Request(
+                  f"{base}{path}",
+                  headers={
+                      "Cache-Control": "no-cache",
+                      "Connection": "close",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=10) as response:
+                      return response.status, response.read().decode()
+              except urllib.error.HTTPError as error:
+                  return error.code, error.read().decode()
+
+          def get_json(path):
+              status, body = get(path)
+              assert status == 200, (
+                  f"{path}: expected HTTP 200, got {status}: {body}"
+              )
+              return json.loads(body)
+
+          # 1. Liveness
+          status, body = get("/health")
+          assert status == 200 and body.strip() == "ok", (
+              f"/health failed: HTTP {status}: {body}"
+          )
+          print("PASS /health")
+
+          # 2. Readiness and environment identity
+          ready = get_json("/ready")
+          assert ready["ready"] is True, f"Application is not ready: {ready}"
+          assert ready["env"] == "integration", (
+              f"Wrong environment: {ready.get('env')}"
+          )
+          assert ready["store"] == "postgres", (
+              f"Expected Postgres storage: {ready.get('store')}"
+          )
+          print("PASS /ready")
+
+          # 3. Both application replicas must answer
+          instances = set()
+          for attempt in range(20):
+              identity = get_json("/whoami")
+              instances.add(identity["instance"])
+              if len(instances) >= 2:
+                  break
+              time.sleep(0.25)
+
+          assert len(instances) >= 2, (
+              f"Expected two application instances, got: {sorted(instances)}"
+          )
+          print(f"PASS /whoami: {sorted(instances)}")
+
+          # 4. Running image must have the exact resolved digest
+          version = get_json("/version")
+          assert version["digest"] == expected_digest, (
+              f"Digest mismatch: expected {expected_digest}, "
+              f"got {version.get('digest')}"
+          )
+          print(f"PASS /version: {expected_digest}")
+
+          # 5. The shared visit counter must increase by exactly one
+          first = get_json("/visits")["visits"]
+          second = get_json("/visits")["visits"]
+          assert second == first + 1, (
+              f"Visit counter did not increment: {first} -> {second}"
+          )
+          print(f"PASS /visits: {first} -> {second}")
+
+          # 6. Public access to per-replica metrics must be blocked
+          status, body = get("/metrics/0")
+          assert status == 403, (
+              f"Expected public metrics endpoint to return 403, "
+              f"got HTTP {status}: {body[:300]}"
+          )
+          print("PASS /metrics/0: public access denied (403)")
+
+          print("All integration QA checks passed.")
+          PY
+
   prod:
     name: Deploy production
     runs-on: ubuntu-24.04
 
-    needs: [resolve, edge, integration]
+    needs:
+      - resolve
+      - edge
+      - integration
+      - qa
 
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab-06')
 
     environment:
       name: prod
@@ -321,6 +475,24 @@ jobs:
 
       - name: Terraform apply
         run: terraform apply -no-color -input=false -auto-approve tfplan
+
+      - name: Verify Terraform state is converged
+        shell: bash
+        run: |
+          set +e
+          terraform plan -detailed-exitcode -no-color -input=false
+          result=$?
+          set -e
+
+          if [ "$result" -eq 0 ]; then
+            echo "Terraform state is converged: no changes."
+          elif [ "$result" -eq 2 ]; then
+            echo "ERROR: Terraform detected changes after apply."
+            exit 1
+          else
+            echo "ERROR: Terraform plan failed with exit code $result."
+            exit "$result"
+          fi
 
       - name: Check production readiness
         env:
