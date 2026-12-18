@@ -19,8 +19,11 @@ sum by (env) (
 **Explanation:**  
 Calculates the per-second rate of application errors over the last five minutes, grouped by environment. This helps compare application error rates between integration and production.
 
-**Observed result:**  
-_To be filled in after querying VictoriaMetrics._
+**Observed result:**
+
+```
+No data to show
+```
 
 ## 2. 95th percentile request latency by environment
 
@@ -38,8 +41,11 @@ histogram_quantile(
 **Explanation:**  
 Calculates the 95th percentile of request duration using histogram buckets. The result is expressed in seconds and grouped by environment.
 
-**Observed result:**  
-_To be filled in after querying VictoriaMetrics._
+**Observed result:**
+
+```
+{"env":"integration" 0.00475	}
+```
 
 ## 3. Request throughput comparison
 
@@ -54,8 +60,11 @@ sum by (env) (
 **Explanation:**  
 Calculates the total number of application requests per second over the last five minutes, grouped by environment. This allows comparison of request throughput between integration and production.
 
-**Observed result:**  
-_To be filled in after querying VictoriaMetrics._
+**Observed result:**
+
+```
+{"env":"integration" 0.06666666666666667}
+```
 
 ## Notes
 
