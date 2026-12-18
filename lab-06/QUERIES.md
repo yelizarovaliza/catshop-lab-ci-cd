@@ -21,9 +21,7 @@ Calculates the per-second rate of application errors over the last five minutes,
 
 **Observed result:**
 
-```
-No data to show
-```
+![screenshoot](image.png)
 
 ## 2. 95th percentile request latency by environment
 
@@ -47,6 +45,8 @@ Calculates the 95th percentile of request duration using histogram buckets. The 
 {"env":"integration" 0.00475	}
 ```
 
+![screen](image-1.png)
+
 ## 3. Request throughput comparison
 
 **Question:** Which environment handles more requests per second?
@@ -65,6 +65,8 @@ Calculates the total number of application requests per second over the last fiv
 ```
 {"env":"integration" 0.06666666666666667}
 ```
+
+![screen](image-2.png)
 
 ## Notes
 
