@@ -1,67 +1,108 @@
-# Lab 05 — Promotion record
+# Production Promotion
 
-## 1. Application image
+## Deployment Overview
 
-- Repository: `ghcr.io/yelizarovaliza/catshop-lab-ci-cd`
-- Git commit: `3613194632fec8f6883f6fc081f5a24e79044749`
-- Image digest: `sha256:42f7af6c49a99bf8c8bf40ca1e980e960aaf5f2a636f1769807e8894dfe2fd92`
-- Immutable image reference: `ghcr.io/yelizarovaliza/catshop-lab-ci-cd@sha256:42f7af6c49a99bf8c8bf40ca1e980e960aaf5f2a636f1769807e8894dfe2fd92`
+The application was successfully deployed to both Integration and Production environments through the GitHub Actions workflow.
 
-The image was built once and the resolved digest was used for the integration deployment. The production deployment is still pending.
+**Successful workflow run:** [Lab 05 deployment – run #50391363701](https://github.com/yelizarovaliza/catshop-lab-ci-cd/actions/runs/50391363701)
 
-## 2. Environments
+- **Branch:** `lab-06`
+- **Commit:** `a0ee668070345a1a02d4b10c297b77932e31e30c`
+- **Result:** Successful
 
-| Environment | URL                                             | Deployment status                   |
-| ----------- | ----------------------------------------------- | ----------------------------------- |
-| Integration | https://grizik.tech/yelizarovaliza/integration/ | Successful — readiness check passed |
-| Production  | https://grizik.tech/yelizarovaliza/prod/        | Pending deployment to `main`        |
+The `lab-06` branch was temporarily allowed to trigger the Production deployment to validate the complete deployment pipeline before restoring the final production branch restrictions.
 
-## 3. Deployment workflow
+## Promotion Process
 
-- Workflow: [Lab 05 — Build and promote](../.github/workflows/lab-05.yml)
-- Successful integration deployment: [Run #15](https://github.com/yelizarovaliza/catshop-lab-ci-cd/actions/runs/49929452487)
-- Pull request validation attempt: [Run #16](https://github.com/yelizarovaliza/catshop-lab-ci-cd/actions/runs/49929461355)
+The deployment pipeline follows this sequence:
 
-Deployment order:
+1. Build the application Docker image.
+2. Push the image to GitHub Container Registry (GHCR).
+3. Resolve the immutable image digest.
+4. Deploy the image to the Edge environment.
+5. Deploy the same image digest to Integration.
+6. Run Integration QA checks.
+7. Deploy the same image digest to Production after the deployment gate.
+8. Verify Terraform convergence for all environments.
 
-1. Build and push the Docker image to GHCR.
-2. Resolve the immutable image digest.
-3. Deploy the edge proxy.
-4. Deploy the integration environment and verify readiness.
-5. Deploy production from `main` after environment approval.
+## Immutable Artifact
 
-The successful push run built the image, resolved the digest above, deployed the edge and integration environment, and passed the integration readiness check. Production was correctly skipped because this run was from the feature branch.
+The same Docker image digest was used in both Integration and Production:
 
-The separate pull request run did not apply infrastructure. It stopped while obtaining the deployment certificate because `grizik.tech:443` was unreachable from the runner. This was an infrastructure connectivity failure, not a Terraform plan or apply failure.
+```text
+sha256:f9d1ea9f975876133d159528b527063468186a0b998b9ccf4b8f81677b17fbef
+```
 
-## 4. Production protection
+This ensures that Production runs the exact artifact that was tested in Integration.
 
-- GitHub Environment: `prod`
-- Required reviewer: enabled
-- Deployment branch restriction: `main`
-- Production deployment from pull requests: disabled
-- Production deployment from feature branches: disabled
-- Production deployment: pending; no successful production deployment is recorded yet.
+## Environment Verification
 
-## 5. Rollback
+Both environments passed their readiness checks.
 
-A separate manual workflow is available:
+| Check                | Integration               | Production               |
+| -------------------- | ------------------------- | ------------------------ |
+| Readiness            | `true`                    | `true`                   |
+| Storage              | PostgreSQL                | PostgreSQL               |
+| Configuration hash   | `67ead8388a6118ce`        | `334ed21b003bd3d1`       |
+| Secret fingerprint   | `3702545ead63`            | `35166a6d6572`           |
+| Database fingerprint | `1bdc9aeabd01`            | `fc6a11535f56`           |
+| Greeting             | `Hello from Integration!` | `Hello from Production!` |
 
-[Lab 05 — Production rollback](../.github/workflows/lab-05-rollback.yml)
+The different configuration hashes, secret fingerprints, and database fingerprints confirm that the environments use separate configuration, secrets, and databases.
 
-It accepts a previous immutable image digest and its source Git commit SHA, then plans and applies that image to production behind the `prod` Environment protection rule.
+## Integration QA
 
-- Rollback workflow run: not run yet.
-- Rollback tested: No — workflow is implemented but has not yet been validated against a deployed production environment.
+The Integration QA job completed successfully and verified:
 
-## 6. Verification
+- `/health` and `/ready` endpoints.
+- Both application replicas through `/whoami`.
+- The deployed image digest through `/version`.
+- Visit counter functionality through `/visits`.
+- Public access to internal replica metrics is denied with HTTP 403.
 
-- Integration readiness endpoint: https://grizik.tech/yelizarovaliza/integration/ready
-- Production readiness endpoint: https://grizik.tech/yelizarovaliza/prod/ready
-- Integration deployment verified by Actions: Yes — Run #15 passed.
-- Production deployment verified: No — pending deployment to `main`.
-- Rollback tested: No.
+## Terraform Convergence
 
-## 7. Architecture notes
+Terraform convergence checks completed successfully for all three infrastructure states:
 
-Integration and production use separate Terraform states, Docker networks, and PostgreSQL containers. They share the course Docker host and deployment pipeline, but use environment-specific configuration and secrets. The edge stack owns the single published entry point and routes traffic to the two environments.
+- Edge
+- Integration
+- Production
+
+Each check confirmed that Terraform reported no further infrastructure changes after deployment.
+
+## Observability Verification
+
+VictoriaMetrics successfully scraped all four application replicas.
+
+| Environment | Replica 0 | Replica 1 |
+| ----------- | --------- | --------- |
+| Integration | `up`      | `up`      |
+| Production  | `up`      | `up`      |
+
+The targets were verified through the VictoriaMetrics targets API using the student label `yelizarovaliza`.
+
+- Active targets for this project: 4
+- Targets with `up` status: 4
+- Dropped targets: 0
+
+## Production Deployment Policy
+
+The successful deployment from `lab-06` was a temporary validation step.
+
+For the final configuration, Production deployment is restricted to the `main` branch. The GitHub Actions workflow and the GitHub Environment `prod` branch restrictions must both enforce this policy.
+
+The Production environment should retain its required reviewer approval gate.
+
+## Conclusion
+
+The complete deployment pipeline was successfully validated from the `lab-06` branch.
+
+The validation confirmed that:
+
+- The same immutable Docker image was promoted to Integration and Production.
+- Both environments are healthy and use separate configuration, secrets, and databases.
+- Integration QA passed.
+- Terraform convergence checks passed for Edge, Integration, and Production.
+- All four application replicas are successfully scraped by VictoriaMetrics.
+
+The temporary `lab-06` Production deployment allowance is intended to be removed after validation, restoring `main` as the only permitted Production deployment branch.

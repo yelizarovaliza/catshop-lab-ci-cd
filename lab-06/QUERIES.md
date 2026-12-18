@@ -21,6 +21,19 @@ Calculates the per-second rate of application errors over the last five minutes,
 
 **Observed result:**
 
+```
+integration: 0
+prod: 0
+```
+
+The observed error rate was 0 in both environments during the
+five-minute query window.
+
+Although controlled HTTP 500 responses were generated through
+the `/fail` endpoint in both environments, those requests were
+not necessarily within the five-minute observation window when
+the query was executed.
+
 ![screenshoot](image.png)
 
 ## 2. 95th percentile request latency by environment
@@ -42,7 +55,8 @@ Calculates the 95th percentile of request duration using histogram buckets. The 
 **Observed result:**
 
 ```
-{"env":"integration" 0.00475	}
+"integration" 0.00475
+prod: 0.004750000000000001
 ```
 
 ![screen](image-1.png)
@@ -63,15 +77,22 @@ Calculates the total number of application requests per second over the last fiv
 **Observed result:**
 
 ```
-{"env":"integration" 0.06666666666666667}
+"integration" 0.15
+prod: 0.21666666666666667
 ```
+
+Production handled more requests per second during the observed
+five-minute window
 
 ![screen](image-2.png)
 
 ## Notes
 
-- Queries aggregate across application replicas using `sum by (env)`.
+- Queries aggregate metrics across application replicas using `sum by (env)`.
 - The `student` label isolates this project's metrics.
 - The platform adds the `student`, `env`, and `copy` labels.
-- VictoriaMetrics scrapes targets every 30 seconds. Results may take up to approximately one minute to become available after deployment.
-- Request IDs are included in structured application logs, not used as Prometheus labels.
+- VictoriaMetrics scrapes targets every 30 seconds.
+- Rate queries use a rolling five-minute window and require sufficient
+  scraped samples to calculate meaningful results.
+- Request IDs are included in structured application logs and are not
+  used as Prometheus labels.
