@@ -408,11 +408,7 @@ jobs:
     name: Deploy production
     runs-on: ubuntu-24.04
 
-    needs:
-      - resolve
-      - edge
-      - integration
-      - qa
+    needs: [resolve, edge, integration, qa]
 
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab-06')
 
