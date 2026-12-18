@@ -15,7 +15,7 @@ server {
     }
 
     # One scrape endpoint per application process.
-    # These routes deliberately bypass the load-balanced upstream.
+    # These routes bypass the load-balanced upstream.
 %{ for i in range(app_replicas) ~}
     location = /metrics/${i} {
         proxy_pass http://catshop-${environment}-app-${i}:8080/metrics;
