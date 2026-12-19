@@ -1,4 +1,3 @@
-
 server {
     listen 80;
     server_name _;
@@ -14,9 +13,8 @@ server {
         return 301 /integration/;
     }
 
-    # Metrics are available only to direct requests from the local scraper.
-    # Public requests arrive through Caddy with X-Forwarded-For.
-    location ~ ^/integration/metrics/[0-9]+$ {
+
+    location ~ ^/integration/metrics(/[0-9]+)?$ {
         if ($http_x_forwarded_for != "") {
             return 403;
         }
@@ -46,7 +44,7 @@ server {
         return 301 /prod/;
     }
 
-    location ~ ^/prod/metrics/[0-9]+$ {
+    location ~ ^/prod/metrics(/[0-9]+)?$ {
         if ($http_x_forwarded_for != "") {
             return 403;
         }

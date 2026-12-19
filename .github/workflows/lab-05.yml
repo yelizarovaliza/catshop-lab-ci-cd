@@ -393,13 +393,14 @@ jobs:
           )
           print(f"PASS /visits: {first} -> {second}")
 
-          # 6. Public access to per-replica metrics must be blocked
-          status, body = get("/metrics/0")
-          assert status == 403, (
-              f"Expected public metrics endpoint to return 403, "
-              f"got HTTP {status}: {body[:300]}"
-          )
-          print("PASS /metrics/0: public access denied (403)")
+          # 6. Public access to all metrics endpoints must be blocked
+          for path in ("/metrics", "/metrics/0", "/metrics/1"):
+              status, body = get(path)
+              assert status == 403, (
+                  f"Expected public metrics endpoint {path} to return 403, "
+                  f"got HTTP {status}: {body[:300]}"
+              )
+              print(f"PASS {path}: public access denied (403)")
 
           print("All integration QA checks passed.")
           PY
@@ -410,7 +411,7 @@ jobs:
 
     needs: [resolve, edge, integration, qa]
 
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab-06')
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
 
     environment:
       name: prod
