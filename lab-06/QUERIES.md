@@ -26,7 +26,7 @@ This query calculates the number of application errors per second over the last 
 histogram_quantile(
   0.95,
   sum by (env, le) (
-    rate(http_request_duration_seconds_bucket{student="yelizarovaliza"}[5m])
+    rate(app_request_seconds_bucket{student="yelizarovaliza"}[5m])
   )
 )
 ```
