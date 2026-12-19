@@ -202,6 +202,8 @@ jobs:
     needs:
       - resolve
       - edge
+    outputs:
+      public_url: ${{ steps.cert.outputs.url }}
 
     environment:
       name: integration
@@ -304,7 +306,7 @@ jobs:
       contents: read
 
     env:
-      BASE_URL: https://grizik.tech/${{ github.repository_owner }}/integration
+      BASE_URL: ${{ needs.integration.outputs.public_url }}/integration
       EXPECTED_DIGEST: ${{ needs.resolve.outputs.digest }}
 
     steps:
