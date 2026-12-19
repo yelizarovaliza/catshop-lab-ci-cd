@@ -1,0 +1,73 @@
+log_format scrape_demo '$remote_addr xff="$http_x_forwarded_for" via="$http_via" proto="$http_x_forwarded_proto" "$request" $status';
+server {
+    listen 80;
+    server_name _;
+
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    location = /health {
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location = /integration {
+        return 301 /integration/;
+    }
+
+
+    location ~ ^/integration/metrics(/[0-9]+)?$ {
+        if ($http_x_forwarded_for != "") {
+            return 403;
+        }
+
+        set $backend integration-proxy:80;
+        rewrite ^/integration/(.*)$ /$1 break;
+        proxy_pass http://$backend;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    }
+
+    location /integration/ {
+        set $backend integration-proxy:80;
+        rewrite ^/integration/(.*)$ /$1 break;
+        proxy_pass http://$backend;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    }
+
+    location = /prod {
+        return 301 /prod/;
+    }
+
+    location ~ ^/prod/metrics(/[0-9]+)?$ {
+        if ($http_x_forwarded_for != "") {
+            return 403;
+        }
+
+        set $backend prod-proxy:80;
+        rewrite ^/prod/(.*)$ /$1 break;
+        proxy_pass http://$backend;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    }
+
+    location /prod/ {
+        set $backend prod-proxy:80;
+        rewrite ^/prod/(.*)$ /$1 break;
+        proxy_pass http://$backend;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    }
+}

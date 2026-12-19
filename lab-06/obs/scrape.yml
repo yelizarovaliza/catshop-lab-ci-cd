@@ -18,6 +18,7 @@ scrape_configs:
       - targets: ["host.docker.internal:8000"]
         labels:
           env: local
+          student: yelizarovaliza
 
   # ── pointing it at the course server instead ──────────────────────────────
   #

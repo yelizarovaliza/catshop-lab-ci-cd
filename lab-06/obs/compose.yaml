@@ -30,8 +30,17 @@ services:
       # which is the single most common "my metrics are broken" that is not
       # broken. The rule is latencyOffset >= scrape_interval.
       - -search.latencyOffset=5s
+    alerts:
+      image: victoriametrics/vmalert:v1.157.0
+      depends_on: [platform]
+      command:
+        - -datasource.url=http://platform:8428
+        - -rule=/etc/alerts/alerts.yml
+        - -evaluationInterval=5s
+        - -notifier.blackhole
     volumes:
       - ./scrape.yml:/etc/vm/scrape.yml:ro
+      - ../alerts.yml:/etc/alerts/alerts.yml:ro
     ports: ["8428:8428"]
 
   # What the course platform deliberately does not run, so that you can see

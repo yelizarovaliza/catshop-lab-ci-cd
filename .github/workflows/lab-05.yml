@@ -1,0 +1,500 @@
+name: Lab 05 - Build and promote
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lab-05/**"
+      - ".github/workflows/lab-05.yml"
+
+  pull_request:
+    paths:
+      - "lab-05/**"
+      - ".github/workflows/lab-05.yml"
+
+  workflow_dispatch:
+    inputs:
+      clear_space:
+        description: "Remove existing containers before the first edge deployment"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-05-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and push image
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+      packages: write
+
+    outputs:
+      image_name: ${{ steps.image.outputs.name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set image name
+        id: image
+        shell: bash
+        run: |
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./lab-05/app
+          file: ./lab-05/app/Dockerfile
+          push: true
+          tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+
+  resolve:
+    name: Resolve image digest
+    runs-on: ubuntu-24.04
+    needs: build
+
+    permissions:
+      contents: read
+      packages: read
+
+    outputs:
+      image: ${{ steps.digest.outputs.image }}
+      digest: ${{ steps.digest.outputs.digest }}
+
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install crane
+        uses: imjasonh/setup-crane@v0.4
+
+      - name: Resolve digest
+        id: digest
+        shell: bash
+        env:
+          IMAGE_NAME: ${{ needs.build.outputs.image_name }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          DIGEST="$(crane digest "${IMAGE_NAME}:${IMAGE_TAG}")"
+
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE_NAME}@${DIGEST}" >> "$GITHUB_OUTPUT"
+
+          echo "Resolved image: ${IMAGE_NAME}@${DIGEST}"
+
+  edge:
+    name: Deploy edge
+    runs-on: ubuntu-24.04
+    needs: resolve
+
+    permissions:
+      contents: read
+      id-token: write
+
+    defaults:
+      run:
+        working-directory: lab-05/edge
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Get deployment certificate
+        id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - name: Clear existing containers
+        if: github.event_name == 'workflow_dispatch' && inputs.clear_space
+        shell: bash
+        run: |
+          CONTAINERS="$(docker ps -aq)"
+          if [ -n "$CONTAINERS" ]; then
+            docker rm -f $CONTAINERS
+          fi
+
+      - name: Get Terraform state credentials
+        id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-edge
+
+      - name: Terraform init
+        run: |
+          terraform init -no-color -reconfigure \
+            -backend-config="address=${{ steps.state.outputs.address }}" \
+            -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="lock_method=POST" \
+            -backend-config="unlock_method=DELETE"
+
+      - name: Terraform plan
+        run: terraform plan -no-color -input=false -out=tfplan
+
+      - name: Terraform apply
+        if: github.event_name != 'pull_request'
+        run: terraform apply -no-color -input=false -auto-approve tfplan
+
+      - name: Verify Terraform state is converged
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set +e
+          terraform plan -detailed-exitcode -no-color -input=false
+          result=$?
+          set -e
+
+          if [ "$result" -eq 0 ]; then
+            echo "Terraform state is converged: no changes."
+          elif [ "$result" -eq 2 ]; then
+            echo "ERROR: Terraform detected changes after apply."
+            exit 1
+          else
+            echo "ERROR: Terraform plan failed with exit code $result."
+            exit "$result"
+          fi
+
+      - name: Check edge health
+        if: github.event_name != 'pull_request'
+        env:
+          PUBLIC_URL: ${{ steps.cert.outputs.url }}
+        run: |
+          curl --fail --retry 15 --retry-delay 3 \
+            "${PUBLIC_URL}/health"
+
+  integration:
+    name: Deploy integration
+    runs-on: ubuntu-24.04
+    needs:
+      - resolve
+      - edge
+    outputs:
+      public_url: ${{ steps.cert.outputs.url }}
+
+    environment:
+      name: integration
+      url: https://grizik.tech/${{ github.repository_owner }}/integration/
+
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+
+    defaults:
+      run:
+        working-directory: lab-05/envs/integration
+
+    env:
+      TF_VAR_image: ${{ needs.resolve.outputs.image }}
+      TF_VAR_image_digest: ${{ needs.resolve.outputs.digest }}
+      TF_VAR_git_sha: ${{ github.sha }}
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_app_secret: ${{ secrets.APP_SECRET }}
+      TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
+      TF_VAR_ghcr_username: ${{ github.actor }}
+      TF_VAR_ghcr_token: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Get deployment certificate
+        id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - name: Get Terraform state credentials
+        id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-integration
+
+      - name: Terraform init
+        run: |
+          terraform init -no-color -reconfigure \
+            -backend-config="address=${{ steps.state.outputs.address }}" \
+            -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="lock_method=POST" \
+            -backend-config="unlock_method=DELETE"
+
+      - name: Terraform plan
+        run: terraform plan -no-color -input=false -out=tfplan
+
+      - name: Terraform apply
+        if: github.event_name != 'pull_request'
+        run: terraform apply -no-color -input=false -auto-approve tfplan
+
+      - name: Verify Terraform state is converged
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set +e
+          terraform plan -detailed-exitcode -no-color -input=false
+          result=$?
+          set -e
+
+          if [ "$result" -eq 0 ]; then
+            echo "Terraform state is converged: no changes."
+          elif [ "$result" -eq 2 ]; then
+            echo "ERROR: Terraform detected changes after apply."
+            exit 1
+          else
+            echo "ERROR: Terraform plan failed with exit code $result."
+            exit "$result"
+          fi
+
+      - name: Check integration readiness
+        if: github.event_name != 'pull_request'
+        env:
+          PUBLIC_URL: ${{ steps.cert.outputs.url }}
+        run: |
+          curl --fail --retry 20 --retry-delay 3 \
+            "${PUBLIC_URL}/integration/ready"
+
+  qa:
+    name: Integration QA
+    runs-on: ubuntu-24.04
+    needs:
+      - resolve
+      - integration
+
+    if: github.event_name != 'pull_request'
+
+    permissions:
+      contents: read
+
+    env:
+      BASE_URL: ${{ needs.integration.outputs.public_url }}/integration
+      EXPECTED_DIGEST: ${{ needs.resolve.outputs.digest }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run integration smoke tests
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import time
+          import urllib.error
+          import urllib.request
+
+          base = os.environ["BASE_URL"].rstrip("/")
+          expected_digest = os.environ["EXPECTED_DIGEST"]
+
+          def get(path):
+              request = urllib.request.Request(
+                  f"{base}{path}",
+                  headers={
+                      "Cache-Control": "no-cache",
+                      "Connection": "close",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=10) as response:
+                      return response.status, response.read().decode()
+              except urllib.error.HTTPError as error:
+                  return error.code, error.read().decode()
+
+          def get_json(path):
+              status, body = get(path)
+              assert status == 200, (
+                  f"{path}: expected HTTP 200, got {status}: {body}"
+              )
+              return json.loads(body)
+
+          # 1. Liveness
+          status, body = get("/health")
+          assert status == 200 and body.strip() == "ok", (
+              f"/health failed: HTTP {status}: {body}"
+          )
+          print("PASS /health")
+
+          # 2. Readiness and environment identity
+          ready = get_json("/ready")
+          assert ready["ready"] is True, f"Application is not ready: {ready}"
+          assert ready["env"] == "integration", (
+              f"Wrong environment: {ready.get('env')}"
+          )
+          assert ready["store"] == "postgres", (
+              f"Expected Postgres storage: {ready.get('store')}"
+          )
+          print("PASS /ready")
+
+          # 3. Both application replicas must answer
+          instances = set()
+          for attempt in range(20):
+              identity = get_json("/whoami")
+              instances.add(identity["instance"])
+              if len(instances) >= 2:
+                  break
+              time.sleep(0.25)
+
+          assert len(instances) >= 2, (
+              f"Expected two application instances, got: {sorted(instances)}"
+          )
+          print(f"PASS /whoami: {sorted(instances)}")
+
+          # 4. Running image must have the exact resolved digest
+          version = get_json("/version")
+          assert version["digest"] == expected_digest, (
+              f"Digest mismatch: expected {expected_digest}, "
+              f"got {version.get('digest')}"
+          )
+          print(f"PASS /version: {expected_digest}")
+
+          # 5. The shared visit counter must increase by exactly one
+          first = get_json("/visits")["visits"]
+          second = get_json("/visits")["visits"]
+          assert second == first + 1, (
+              f"Visit counter did not increment: {first} -> {second}"
+          )
+          print(f"PASS /visits: {first} -> {second}")
+
+          # 6. Public access to all metrics endpoints must be blocked
+          for path in ("/metrics", "/metrics/0", "/metrics/1"):
+              status, body = get(path)
+              assert status == 403, (
+                  f"Expected public metrics endpoint {path} to return 403, "
+                  f"got HTTP {status}: {body[:300]}"
+              )
+              print(f"PASS {path}: public access denied (403)")
+
+          print("All integration QA checks passed.")
+          PY
+
+  prod:
+    name: Deploy production
+    runs-on: ubuntu-24.04
+
+    needs: [resolve, edge, integration, qa]
+
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main')
+
+    environment:
+      name: prod
+      url: https://grizik.tech/${{ github.repository_owner }}/prod/
+
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+
+    defaults:
+      run:
+        working-directory: lab-05/envs/prod
+
+    env:
+      TF_VAR_image: ${{ needs.resolve.outputs.image }}
+      TF_VAR_image_digest: ${{ needs.resolve.outputs.digest }}
+      TF_VAR_git_sha: ${{ github.sha }}
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_app_secret: ${{ secrets.APP_SECRET }}
+      TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
+      TF_VAR_ghcr_username: ${{ github.actor }}
+      TF_VAR_ghcr_token: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Get deployment certificate
+        id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - name: Get Terraform state credentials
+        id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-prod
+
+      - name: Terraform init
+        run: |
+          terraform init -no-color -reconfigure \
+            -backend-config="address=${{ steps.state.outputs.address }}" \
+            -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="lock_method=POST" \
+            -backend-config="unlock_method=DELETE"
+
+      - name: Terraform plan
+        run: terraform plan -no-color -input=false -out=tfplan
+
+      - name: Terraform apply
+        run: terraform apply -no-color -input=false -auto-approve tfplan
+
+      - name: Verify Terraform state is converged
+        shell: bash
+        run: |
+          set +e
+          terraform plan -detailed-exitcode -no-color -input=false
+          result=$?
+          set -e
+
+          if [ "$result" -eq 0 ]; then
+            echo "Terraform state is converged: no changes."
+          elif [ "$result" -eq 2 ]; then
+            echo "ERROR: Terraform detected changes after apply."
+            exit 1
+          else
+            echo "ERROR: Terraform plan failed with exit code $result."
+            exit "$result"
+          fi
+
+      - name: Check production readiness
+        env:
+          PUBLIC_URL: ${{ steps.cert.outputs.url }}
+        run: |
+          curl --fail --retry 20 --retry-delay 3 \
+            "${PUBLIC_URL}/prod/ready"
