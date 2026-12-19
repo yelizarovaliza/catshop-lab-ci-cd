@@ -413,7 +413,7 @@ jobs:
 
     needs: [resolve, edge, integration, qa]
 
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab-06')
 
     environment:
       name: prod
