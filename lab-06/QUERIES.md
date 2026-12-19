@@ -2,7 +2,9 @@
 
 Student: `yelizarovaliza`
 
-The following queries use metrics scraped from the integration and production environments. All queries are filtered by the `student` label to isolate this project’s metrics.
+The following queries use metrics scraped from the integration and production environments.
+
+All queries are filtered by the student label to isolate this project's metrics.
 
 ## 1. Error rate by environment
 
@@ -14,32 +16,54 @@ sum by (env) (
 )
 ```
 
-![alt text](image-3.png)
+**Explanation:**  
+Calculates the per-second rate of application errors over the last five minutes, grouped by environment. This helps compare application error rates between integration and production.
 
-This query calculates the number of application errors per second over the last five minutes, grouped by environment.
+**Observed result:**
 
-## 2. Request latency (p95) by environment
+```
+integration: 0
+prod: 0
+```
 
-**Question:** What is the 95th percentile of request latency in each environment?
+The observed error rate was 0 in both environments during the
+five-minute query window.
+
+Although controlled HTTP 500 responses were generated through
+the `/fail` endpoint in both environments, those requests were
+not necessarily within the five-minute observation window when
+the query was executed.
+
+![screenshoot](image.png)
+
+## 2. 95th percentile request latency by environment
+
+**Question:** What is the p95 request latency in integration and production?
 
 ```promql
 histogram_quantile(
   0.95,
-  sum by (env, le) (
+  sum by (le, env) (
     rate(app_request_seconds_bucket{student="yelizarovaliza"}[5m])
   )
 )
 ```
 
-![alt text](image-4.png)
+**Explanation:**  
+Calculates the 95th percentile of request duration using histogram buckets. The result is expressed in seconds and grouped by environment.
 
-The query calculates p95 request latency from the histogram buckets and groups the results by environment. The result is expressed in seconds.
+**Observed result:**
 
-Because histogram quantiles are estimated from bucket boundaries, the result is an approximation rather than an exact measurement.
+```
+"integration" 0.00475
+prod: 0.004750000000000001
+```
 
-## 3. Request throughput by environment
+![screen](image-1.png)
 
-**Question:** How many HTTP requests does each environment handle per second?
+## 3. Request throughput comparison
+
+**Question:** Which environment handles more requests per second?
 
 ```promql
 sum by (env) (
@@ -47,42 +71,28 @@ sum by (env) (
 )
 ```
 
-![alt text](image-7.png)
+**Explanation:**  
+Calculates the total number of application requests per second over the last five minutes, grouped by environment. This allows comparison of request throughput between integration and production.
 
-This query calculates the average HTTP request rate over the last five minutes, grouped by environment.
+**Observed result:**
 
-## 4. Prometheus scrape status
-
-**Question:** Are all application replicas being scraped successfully?
-
-```promql
-up{student="yelizarovaliza"}
+```
+"integration" 0.15
+prod: 0.21666666666666667
 ```
 
-![alt text](image-5.png)
+Production handled more requests per second during the observed
+five-minute window
 
-A value of `1` means that Prometheus successfully scraped the target. A value of `0` means that the scrape failed.
+![screen](image-2.png)
 
-The expected result is four active targets: two integration replicas and two production replicas.
+## Notes
 
-## 5. Scraped samples per target
-
-**Question:** Is Prometheus collecting application metrics from all targets, rather than merely reporting that the targets are reachable?
-
-```promql
-scrape_samples_scraped{student="yelizarovaliza"}
-```
-
-![alt text](image-6.png)
-
-This query shows how many samples Prometheus collected during the latest scrape of each target. A non-zero value confirms that the target exposed metrics that Prometheus could collect.
-
-## 6. Results and observations
-
-The queries above provide visibility into application errors, request latency, throughput, and Prometheus scraping health across integration and production.
-
-- **Error rate:** compare the values for `integration` and `prod` to identify differences in application errors.
-- **Request latency:** compare p95 values to identify differences in response time. Histogram-based quantiles are estimates and depend on the configured bucket boundaries.
-- **Throughput:** compare request rates to understand the traffic handled by each environment.
-- **Scrape status:** verify that all four targets report `up = 1`.
-- **Scraped samples:** verify that each target reports a non-zero number of scraped samples.
+- Queries aggregate metrics across application replicas using `sum by (env)`.
+- The `student` label isolates this project's metrics.
+- The platform adds the `student`, `env`, and `copy` labels.
+- VictoriaMetrics scrapes targets every 30 seconds.
+- Rate queries use a rolling five-minute window and require sufficient
+  scraped samples to calculate meaningful results.
+- Request IDs are included in structured application logs and are not
+  used as Prometheus labels.

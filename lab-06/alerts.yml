@@ -1,0 +1,12 @@
+groups:
+  - name: catshop
+    interval: 5s
+    rules:
+      - alert: HighErrorRatio
+        expr: |
+          sum(rate(app_errors_total[1m])) / sum(rate(app_requests_total[1m])) > 0.05
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "5xx ratio {{ $value | humanizePercentage }} for over a minute"

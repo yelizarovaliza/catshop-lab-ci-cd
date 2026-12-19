@@ -1,3 +1,4 @@
+log_format scrape_demo '$remote_addr xff="$http_x_forwarded_for" via="$http_via" proto="$http_x_forwarded_proto" "$request" $status';
 server {
     listen 80;
     server_name _;

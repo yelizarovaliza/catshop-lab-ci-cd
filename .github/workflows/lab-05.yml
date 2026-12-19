@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - lab-06
     paths:
       - "lab-05/**"
       - ".github/workflows/lab-05.yml"
@@ -413,7 +412,7 @@ jobs:
 
     needs: [resolve, edge, integration, qa]
 
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab-06')
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main')
 
     environment:
       name: prod
